@@ -3,6 +3,34 @@ import {AppError} from './config.ts';
 
 const WAIT_MS=5000,MAX_QUEUED=31;
 type Waiter={resolve:()=>void;timer:ReturnType<typeof setTimeout>};
+const oauthErrors=new Set(['invalid_grant','invalid_client','invalid_scope','invalid_request','invalid_target','temporarily_unavailable','server_error']);
+
+/** Never log credentials, URLs, query parameters, response text or exception details. */
+export function observeOAuth(handle:(request:Request)=>Promise<Response>){
+ return async(request:Request):Promise<Response>=>{
+  const path=new URL(request.url).pathname;
+  const operation=path==='/api/auth/oauth2/token'?'token':path==='/api/auth/oauth2/revoke'?'revoke':null;
+  if(!operation||request.method!=='POST')return handle(request);
+  let response:Response;
+  try{response=await handle(request);}
+  catch(error){
+   const status=error instanceof AppError?error.status:503;
+   console.warn('mcp_oauth',operation,status,'exception');
+   throw error;
+  }
+  if(response.ok)console.info('mcp_oauth',operation,response.status);
+  else{
+   let reason='other';
+   try{
+    const body=await response.clone().json();
+    if(typeof body?.error==='string'&&oauthErrors.has(body.error))reason=body.error;
+   }catch{reason='unreadable';}
+   console.warn('mcp_oauth',operation,response.status,reason);
+  }
+  return response;
+ };
+}
+
 /** Single-owner service: order token issuance and revocation across instances.
  * The maintained provider still owns client authentication and encrypted replay.
  */

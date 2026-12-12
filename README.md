@@ -2,7 +2,7 @@
 
 Main-account Google Drive → separately authorized YouTube channel, hosted on Vercel.
 
-Version: `0.1.0-dev3` · Node 24 · MCP endpoint: `https://youtube-drive-mcp.vercel.app/mcp`
+Version: `0.1.0-dev4` · Node 24 · MCP endpoint: `https://youtube-drive-mcp.vercel.app/mcp`
 
 ## ChatGPT web and mobile connection
 
@@ -33,9 +33,13 @@ MCP OAuth grants, rotating refresh tokens and signing keys live in Postgres. Goo
 
 Google access tokens refresh under a database row lock five minutes before expiry. A refresh response that omits `refresh_token` preserves the existing refresh token. An explicitly returned `scope` replaces the stored scope list atomically with the token; an omitted scope preserves it. Concurrent rejected access tokens reuse an already refreshed token. A 401 permits one forced refresh; quota and temporary errors retain the credential state. `invalid_grant` marks only that Google service as needing authorization. Reconnect that service at `/connect`; the MCP grant and upload jobs remain.
 
-MCP access tokens last five minutes; refresh tokens rotate with a rolling 365-day lifetime and a 30-second lost-response recovery window. Clients must request `offline_access`. Token issuance and revocation pass through a bounded cross-instance Postgres advisory lock, preserving the maintained provider’s exact encrypted 30-second replay response for overlapping refresh requests. Queue/lock failures are temporary service failures, not reauthentication instructions. These grants survive expiry/deletion of the browser login session, including the library's logout hook. A user-revoked grant, Google account restriction, explicit OAuth disconnect, prolonged inactivity beyond the refresh lifetime, or encryption-key loss still requires recovery. The application does not promise to override Google revocation.
+New MCP access tokens last 30 minutes. This lets clients that refresh several minutes early reuse a signed token across calls. A five-minute lifetime previously caused frequent back-to-back refreshes and increased the chance of a client retrying with a superseded token. Existing access tokens keep their original expiry. The next ordinary refresh picks up the new lifetime without account changes or a migration.
 
-Every new MCP JWT carries a durable grant generation. Explicit refresh revocation, active-family deletion and consent removal/reduction block subsequent MCP requests immediately, including JWTs that have not yet reached their five-minute expiry. A fresh authorization code replaces the old client token family and starts a new generation; old tokens never inherit it. Browser sign-out remains independent of offline MCP authorization.
+Refresh tokens rotate with a rolling 365-day lifetime and a 30-second lost-response recovery window. An exact retry within this window can recover the original response. Reuse of an already rotated token outside this window invalidates the entire client grant and requires a fresh MCP authorization. This does not revoke the Google connections. Clients must request `offline_access`. Token issuance and revocation pass through a bounded cross-instance Postgres advisory lock, preserving the maintained provider’s exact encrypted 30-second replay response for overlapping refresh requests. Queue/lock failures are temporary service failures, not reauthentication instructions. These grants survive expiry/deletion of the browser login session, including the library's logout hook. A user-revoked grant, Google account restriction, explicit OAuth disconnect, prolonged inactivity beyond the refresh lifetime, or encryption-key loss still requires recovery. The application does not promise to override Google revocation.
+
+Every new MCP JWT carries a durable grant generation. Explicit refresh revocation, active-family deletion and consent removal/reduction block subsequent MCP requests immediately, including JWTs that have not yet reached their expiry. A fresh authorization code replaces the old client token family and starts a new generation; old tokens never inherit it. Browser sign-out remains independent of offline MCP authorization.
+
+For troubleshooting, the production request log records only a fixed MCP OAuth operation (token or revoke), HTTP status and a bounded set of failure labels. A successful revoke response confirms a request was handled, not that it matched an active grant. Check the grant state as well. No OAuth request body, credentials or error descriptions are logged by this instrumentation.
 
 The additive grants migration seeds existing consent with legacy JWT compatibility so deployment needs no reconnection. It never overwrites an existing tombstone. Pre-migration revocations are not retroactively reconstructed; post-migration explicit revocation clears legacy compatibility immediately. Re-run the migration safely before deploying the new runtime. Google provider credentials and upload jobs are not migrated or deleted.
 

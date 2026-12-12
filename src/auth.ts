@@ -22,7 +22,9 @@ export function authOptions(config:Config,pool:Pool,database:NonNullable<BetterA
   plugins:[
    genericOAuth({config:[{providerId:'google',clientId:config.googleClientId,clientSecret:config.googleClientSecret,discoveryUrl:'https://accounts.google.com/.well-known/openid-configuration',requireIdTokenVerification:true,accountSubject:({profile})=>verifiedOwnerSubject(profile,config.ownerEmail),disableProviderLogout:true,disableIdTokenNonceBinding:false,pkce:true,prompt:'select_account',redirectURI:`${config.origin}/api/auth/callback/google`,scopes:['openid','email','profile'],authorizationUrlParams:{login_hint:config.ownerEmail},tokenEndpointAuth:{method:'client_secret_post'}}]}),
    jwt({disableSettingJwtHeader:true,jwt:{issuer:config.issuer}}),
-   mcp({loginPage:'/sign-in',consentPage:'/consent',resource:config.resource,resources:[{identifier:config.resource,allowedScopes:[...MCP_SCOPES]}],scopes:[...MCP_SCOPES],grantTypes:['authorization_code','refresh_token'],allowDynamicClientRegistration:false,allowUnauthenticatedClientRegistration:false,clientRegistrationRequirePKCE:true,storeTokens:'hashed',refreshTokenReuseInterval:30,accessTokenExpiresIn:300,refreshTokenExpiresIn:365*86400,codeExpiresIn:120,
+   // Keep the access TTL well above the early-refresh margin of MCP clients.
+   // ownerFromClaims still checks the live grant and consent on every request.
+   mcp({loginPage:'/sign-in',consentPage:'/consent',resource:config.resource,resources:[{identifier:config.resource,allowedScopes:[...MCP_SCOPES]}],scopes:[...MCP_SCOPES],grantTypes:['authorization_code','refresh_token'],allowDynamicClientRegistration:false,allowUnauthenticatedClientRegistration:false,clientRegistrationRequirePKCE:true,storeTokens:'hashed',refreshTokenReuseInterval:30,accessTokenExpiresIn:30*60,refreshTokenExpiresIn:365*86400,codeExpiresIn:120,
     postLogin:{page:'/connect',consentReferenceId:({user})=>user.id,shouldRedirect:()=>false},
     extensions:[{claims:{accessToken:async input=>{
      if(!input.user||!input.resources?.includes(config.resource))throw new AppError('AUTH_REQUIRED',401);
