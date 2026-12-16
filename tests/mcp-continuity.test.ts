@@ -18,6 +18,7 @@ test('code and refresh issue 30-minute JWTs with 120-second replay and immediate
   assert.deepEqual(rotated.rows,[{seconds:120}]);
   const revoke=await f.post('/oauth2/revoke',{client_id:f.clientId,token:next.refresh_token,token_type_hint:'refresh_token'});
   assert.equal(revoke.status,200);
+  assert.equal((await f.query("SELECT event FROM mcp_auth_events WHERE event='revoke_request'")).rows.length,1);
   for(const pair of [code,next])await assert.rejects(f.owner(pair.access_token),{code:'AUTH_REQUIRED'});
  }finally{await f.close();}
 });
@@ -35,6 +36,7 @@ test('replaying a rotated parent after grace invalidates the entire family and i
   assert.equal(stale.status,400);assert.equal((await stale.json()).error,'invalid_grant');
   assert.equal((await f.query('SELECT id FROM "oauthRefreshToken"')).rows.length,0);
   assert.deepEqual((await f.query('SELECT revoked_at IS NOT NULL AS revoked FROM mcp_grants')).rows,[{revoked:true}]);
+  assert.equal((await f.query("SELECT event FROM mcp_auth_events WHERE event='token_request_deleted_family'")).rows.length,1);
   await assert.rejects(f.owner(latest.access_token),{code:'AUTH_REQUIRED'});
   assert.notEqual((await f.refresh(latest.refresh_token)).status,200);
  }finally{await f.close();}

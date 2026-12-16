@@ -64,12 +64,16 @@ BEGIN
   -- A consumed ancestor is history, not the outstanding refresh credential.
   IF OLD."rotatedAt" IS NULL AND OLD."expiresAt">now() THEN
    PERFORM ydmcp_end_grant(OLD."userId",OLD."clientId",
-    CASE WHEN current_setting('ydmcp.replacing',true)='yes' THEN 'reauthorized' ELSE 'live_refresh_deleted' END);
+    CASE WHEN current_setting('ydmcp.replacing',true)='yes' THEN 'reauthorized'
+         WHEN current_setting('ydmcp.operation',true)='revoke' THEN 'revoke_request'
+         WHEN current_setting('ydmcp.operation',true)='token' THEN 'token_request_deleted_family'
+         ELSE 'live_refresh_deleted' END);
   END IF;
   RETURN OLD;
  END IF;
  IF NEW.revoked IS NOT NULL AND OLD.revoked IS NULL AND NEW."rotatedAt" IS NULL THEN
-  PERFORM ydmcp_end_grant(NEW."userId",NEW."clientId",'refresh_revoked');
+  PERFORM ydmcp_end_grant(NEW."userId",NEW."clientId",
+   CASE WHEN current_setting('ydmcp.operation',true)='revoke' THEN 'revoke_request' ELSE 'refresh_revoked' END);
  ELSIF NEW."rotatedAt" IS NOT NULL AND OLD."rotatedAt" IS NULL THEN
   PERFORM ydmcp_record_event('rotated');
  END IF;

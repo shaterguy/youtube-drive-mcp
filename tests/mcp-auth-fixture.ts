@@ -33,6 +33,7 @@ export async function mcpAuthFixture(){
   return Object.assign(new EventEmitter(),{
    query:async(sql:string,values:unknown[]=[])=>{
     if(/^BEGIN$/i.test(sql)){pending=true;return {rows:[]};}
+    if(/^SET LOCAL ydmcp\./i.test(sql))return query(sql);
     if(/^SET LOCAL /i.test(sql))return {rows:[]};
     if(sql.includes('pg_advisory_xact_lock')){
      const previous=tail;let finish!:()=>void;const held=new Promise<void>(resolve=>{finish=resolve;});tail=previous.then(()=>held);

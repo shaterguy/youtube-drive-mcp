@@ -59,6 +59,8 @@ export function createAuthHandler(pool:Pick<Pool,'connect'>,handle:(request:Requ
     // Fixed service namespace; no raw token, client secret or request body enters SQL.
     await client.query('SELECT pg_advisory_xact_lock(89177232)');
     if(failed||performance.now()>=deadline)throw new AppError('AUTH_TEMPORARILY_UNAVAILABLE',503);
+    if(new URL(request.url).pathname.endsWith('/revoke'))await client.query("SET LOCAL ydmcp.operation='revoke'");
+    else await client.query("SET LOCAL ydmcp.operation='token'");
     const response=await withAuthTransaction(client,()=>handle(request));
     // Preserve intentional invalid_grant revocations on 4xx. Never persist
     // a half-rotation after a transient failure.
