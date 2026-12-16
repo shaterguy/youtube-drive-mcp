@@ -1,3 +1,5 @@
+import {PostgresDialect} from 'kysely';
+import {adapterPool,authClient} from './auth-transaction.ts';
 import {betterAuth} from 'better-auth';
 import type {BetterAuthOptions} from 'better-auth/types';
 import {genericOAuth,jwt} from 'better-auth/plugins';
@@ -24,11 +26,11 @@ export function authOptions(config:Config,pool:Pool,database:NonNullable<BetterA
    jwt({disableSettingJwtHeader:true,jwt:{issuer:config.issuer}}),
    // Keep the access TTL well above the early-refresh margin of MCP clients.
    // ownerFromClaims still checks the live grant and consent on every request.
-   mcp({loginPage:'/sign-in',consentPage:'/consent',resource:config.resource,resources:[{identifier:config.resource,allowedScopes:[...MCP_SCOPES]}],scopes:[...MCP_SCOPES],grantTypes:['authorization_code','refresh_token'],allowDynamicClientRegistration:false,allowUnauthenticatedClientRegistration:false,clientRegistrationRequirePKCE:true,storeTokens:'hashed',refreshTokenReuseInterval:30,accessTokenExpiresIn:30*60,refreshTokenExpiresIn:365*86400,codeExpiresIn:120,
+   mcp({loginPage:'/sign-in',consentPage:'/consent',resource:config.resource,resources:[{identifier:config.resource,allowedScopes:[...MCP_SCOPES]}],scopes:[...MCP_SCOPES],grantTypes:['authorization_code','refresh_token'],allowDynamicClientRegistration:false,allowUnauthenticatedClientRegistration:false,clientRegistrationRequirePKCE:true,storeTokens:'hashed',refreshTokenReuseInterval:120,accessTokenExpiresIn:30*60,refreshTokenExpiresIn:365*86400,codeExpiresIn:120,
     postLogin:{page:'/connect',consentReferenceId:({user})=>user.id,shouldRedirect:()=>false},
     extensions:[{claims:{accessToken:async input=>{
      if(!input.user||!input.resources?.includes(config.resource))throw new AppError('AUTH_REQUIRED',401);
-     const user=(await pool.query('SELECT email,"emailVerified" FROM "user" WHERE id=$1',[input.user.id])).rows[0];
+     const user=(await (authClient()??pool).query('SELECT email,"emailVerified" FROM "user" WHERE id=$1',[input.user.id])).rows[0];
      if(!user||user.email.toLowerCase()!==config.ownerEmail||user.emailVerified!==true)throw new AppError('AUTH_REQUIRED',401);
      const grant=await issueGrant(pool,{ownerId:input.user.id,clientId:input.client.clientId,referenceId:input.referenceId,grantType:input.grantType,resource:config.resource,scopes:input.scopes});
      return {'urn:youtube-drive-mcp:owner':input.user.id,[GRANT_CLAIM]:grant};
@@ -38,7 +40,7 @@ export function authOptions(config:Config,pool:Pool,database:NonNullable<BetterA
   ],
  } satisfies BetterAuthOptions;
 }
-export function createAuth(config:Config,pool:Pool){return betterAuth(authOptions(config,pool));}
+export function createAuth(config:Config,pool:Pool){return betterAuth(authOptions(config,pool,{dialect:new PostgresDialect({pool:adapterPool(pool) as never}),type:'postgres'}));}
 export type Auth=ReturnType<typeof createAuth>;
 export async function ownerSession(auth:Auth,config:Config,request:Request){const session=await auth.api.getSession({headers:request.headers});if(!session||session.user.email.toLowerCase()!==config.ownerEmail||!session.user.emailVerified)throw new AppError('AUTH_REQUIRED',401);return session;}
 export async function ownerFromClaims(pool:Pool,config:Config,claims:Record<string,unknown>):Promise<{id:string;scopes:Set<string>}>{

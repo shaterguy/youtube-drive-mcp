@@ -1,3 +1,4 @@
+import {withAuthTransaction} from './auth-transaction.ts';
 import type {Pool} from 'pg';
 import {AppError} from './config.ts';
 
@@ -54,13 +55,18 @@ export function createAuthHandler(pool:Pick<Pool,'connect'>,handle:(request:Requ
    try{
     await client.query('BEGIN');
     await client.query("SET LOCAL lock_timeout='5s'");
-    await client.query('SET LOCAL idle_in_transaction_session_timeout=0');
+    await client.query("SET LOCAL idle_in_transaction_session_timeout='45s'");
     // Fixed service namespace; no raw token, client secret or request body enters SQL.
     await client.query('SELECT pg_advisory_xact_lock(89177232)');
     if(failed||performance.now()>=deadline)throw new AppError('AUTH_TEMPORARILY_UNAVAILABLE',503);
-    const response=await handle(request);
+    const response=await withAuthTransaction(client,()=>handle(request));
+    // Preserve intentional invalid_grant revocations on 4xx. Never persist
+    // a half-rotation after a transient failure.
+    if(response.status>=500){await client.query('ROLLBACK');return response;}
     if(failed)throw new AppError('AUTH_TEMPORARILY_UNAVAILABLE',503);
-    await client.query('COMMIT');return response;
+    const result=await client.query('COMMIT');
+    if(result.command==='ROLLBACK')throw new AppError('AUTH_TEMPORARILY_UNAVAILABLE',503);
+    return response;
    }catch(error){try{await client.query('ROLLBACK');}catch{failed=true;}throw error;
    }finally{client.removeListener('error',lost);client.release(failed);}
   }finally{leave();}

@@ -1,3 +1,4 @@
+import {adapterPool} from '../src/auth-transaction.ts';
 import {readFile} from 'node:fs/promises';
 import {createHash,randomUUID} from 'node:crypto';
 import {EventEmitter} from 'node:events';
@@ -35,7 +36,7 @@ export async function mcpAuthFixture(){
     if(/^SET LOCAL /i.test(sql))return {rows:[]};
     if(sql.includes('pg_advisory_xact_lock')){
      const previous=tail;let finish!:()=>void;const held=new Promise<void>(resolve=>{finish=resolve;});tail=previous.then(()=>held);
-     await previous;unlock=finish;gate=true;activeGates++;peakGates=Math.max(peakGates,activeGates);return {rows:[]};
+     await previous;unlock=finish;gate=true;await query('BEGIN');transaction=true;activeGates++;peakGates=Math.max(peakGates,activeGates);return {rows:[]};
     }
     if(/^(COMMIT|ROLLBACK)$/i.test(sql)){
      if(transaction)await query(sql);pending=false;transaction=false;releaseGate();return {rows:[]};
@@ -46,7 +47,7 @@ export async function mcpAuthFixture(){
    release:(_failed?:boolean)=>{releaseGate();},
   });
  },end:async()=>{}} as unknown as Pool;
- const options=authOptions(config,pool,{dialect:new PostgresDialect({pool:pool as never}),type:'postgres'});
+ const options=authOptions(config,pool,{dialect:new PostgresDialect({pool:adapterPool(pool) as never}),type:'postgres'});
  const auth=betterAuth({...options,plugins:options.plugins.filter(plugin=>plugin.id!=='generic-oauth')});
  const context=await auth.$context,now=new Date();
  const user=await context.adapter.create<{id:string}>({model:'user',data:{name:'Synthetic owner',email:config.ownerEmail,emailVerified:true,createdAt:now,updatedAt:now}});

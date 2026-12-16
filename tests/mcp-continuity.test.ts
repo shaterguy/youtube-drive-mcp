@@ -1,8 +1,9 @@
+import {createAuthHandler} from '../src/auth-handler.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mcpAuthFixture} from './mcp-auth-fixture.ts';
 
-test('code and refresh issue 30-minute JWTs with 30-second replay and immediate revocation',async t=>{
+test('code and refresh issue 30-minute JWTs with 120-second replay and immediate revocation',async t=>{
  t.mock.method(globalThis,'fetch',async()=>{throw new Error('UNEXPECTED_FIXTURE_NETWORK');});
  const f=await mcpAuthFixture();
  try{
@@ -14,7 +15,7 @@ test('code and refresh issue 30-minute JWTs with 30-second replay and immediate 
    assert.equal((await f.owner(pair.access_token)).id,f.userId);
   }
   const rotated=await f.query('SELECT EXTRACT(EPOCH FROM ("rotationReplayExpiresAt"-"rotatedAt"))::int AS seconds FROM "oauthRefreshToken" WHERE "rotatedAt" IS NOT NULL');
-  assert.deepEqual(rotated.rows,[{seconds:30}]);
+  assert.deepEqual(rotated.rows,[{seconds:120}]);
   const revoke=await f.post('/oauth2/revoke',{client_id:f.clientId,token:next.refresh_token,token_type_hint:'refresh_token'});
   assert.equal(revoke.status,200);
   for(const pair of [code,next])await assert.rejects(f.owner(pair.access_token),{code:'AUTH_REQUIRED'});
@@ -36,5 +37,40 @@ test('replaying a rotated parent after grace invalidates the entire family and i
   assert.deepEqual((await f.query('SELECT revoked_at IS NOT NULL AS revoked FROM mcp_grants')).rows,[{revoked:true}]);
   await assert.rejects(f.owner(latest.access_token),{code:'AUTH_REQUIRED'});
   assert.notEqual((await f.refresh(latest.refresh_token)).status,200);
+ }finally{await f.close();}
+});
+
+test('a transient failure after issuance rolls back rotation and allows retry',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>{throw new Error('UNEXPECTED_FIXTURE_NETWORK');});
+ const f=await mcpAuthFixture();
+ try{
+  const broken=createAuthHandler(f.pool,async request=>{
+   assert.equal((await f.auth.handler(request)).status,200);
+   return new Response(null,{status:503});
+  });
+  assert.equal((await f.refresh(f.initialRefresh,{},broken)).status,503);
+  assert.deepEqual((await f.query('SELECT revoked,"rotatedAt" FROM "oauthRefreshToken"')).rows,[{revoked:null,rotatedAt:null}]);
+  const pair=await f.rotate();
+  assert.equal((await f.owner(pair.access_token)).id,f.userId);
+  assert.deepEqual((await f.query('SELECT event FROM mcp_auth_events')).rows,[{event:'rotated'}]);
+ }finally{await f.close();}
+});
+
+test('lost response retry, retired row cleanup, active deletion and reauthorization are distinct',async t=>{
+ t.mock.method(globalThis,'fetch',async()=>{throw new Error('UNEXPECTED_FIXTURE_NETWORK');});
+ const f=await mcpAuthFixture();
+ try{
+  const pair=await f.rotate();
+  await f.query(`UPDATE "oauthRefreshToken" SET "rotatedAt"=now()-interval '65 seconds',"rotationReplayExpiresAt"=now()+interval '55 seconds' WHERE "rotatedAt" IS NOT NULL`);
+  const retry=await f.rotate();
+  assert.equal(retry.access_token,pair.access_token);assert.equal(retry.refresh_token,pair.refresh_token);
+  assert.equal((await f.query('DELETE FROM "oauthRefreshToken" WHERE "rotatedAt" IS NOT NULL')).rowCount,1);
+  assert.equal((await f.owner(pair.access_token)).id,f.userId);
+  await f.rotate(pair.refresh_token);
+  const fresh=await f.authorize();
+  await assert.rejects(f.owner(pair.access_token),{code:'AUTH_REQUIRED'});
+  await f.query('DELETE FROM "oauthRefreshToken"');
+  await assert.rejects(f.owner(fresh.access_token),{code:'AUTH_REQUIRED'});
+  assert.deepEqual((await f.query("SELECT event FROM mcp_auth_events WHERE event<>'rotated' ORDER BY occurred_at")).rows,[{event:'reauthorized'},{event:'live_refresh_deleted'}]);
  }finally{await f.close();}
 });
